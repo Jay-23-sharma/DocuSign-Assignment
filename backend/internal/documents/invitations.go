@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+
 	"strings"
 	"time"
 
@@ -48,70 +49,84 @@ func issueLink(ctx context.Context, tx pgx.Tx, owner int64, invite *Invitation) 
 func (s Store) Release(ctx context.Context, owner, id int64) ([]Invitation, error) {
 	var batch []Invitation
 	err := s.editDraft(ctx, owner, id, func(tx pgx.Tx) error {
-		var subject, message string
-		var deadline *time.Time
-		var hasPDF, future bool
-		err := tx.QueryRow(ctx, `SELECT coalesce(email_subject,''),coalesce(email_message,''),expires_at,
-    coalesce(expires_at>clock_timestamp(),false),
-    EXISTS(SELECT 1 FROM document_files WHERE document_id=$1 AND kind='original')
-    FROM documents WHERE id=$1`, id).Scan(&subject, &message, &deadline, &future, &hasPDF)
-		if err != nil {
-			return err
+		var revision bool
+		if e := tx.QueryRow(ctx, "SELECT revision_of IS NOT NULL FROM documents WHERE id=$1", id).Scan(&revision); e != nil {
+			return e
 		}
-		if !hasPDF {
-			return ReleaseProblem{"Upload an original PDF before sending."}
+		if revision {
+			return ReleaseProblem{"Use Send revised version after confirming placement."}
 		}
-		if strings.TrimSpace(subject) == "" || strings.ContainsAny(subject, "\r\n") {
-			return ReleaseProblem{"Enter a nonblank, single-line subject."}
-		}
-		if !future {
-			return ReleaseProblem{"Choose a signing deadline in the future."}
-		}
-		rows, err := tx.Query(ctx, `SELECT r.id,r.email,r.name,EXISTS(SELECT 1 FROM document_fields f WHERE f.document_id=r.document_id
-    AND f.recipient_id=r.id AND f.required AND f.field_type='signature')
-    FROM recipients r WHERE r.document_id=$1 ORDER BY r.id`, id)
-		if err != nil {
-			return err
-		}
-		var missing []string
-		var rid int64
-		var address, name string
-		var required bool
-		_, err = pgx.ForEachRow(rows, []any{&rid, &address, &name, &required}, func() error {
-			if !required {
-				missing = append(missing, name+" ("+address+")")
-			}
-			batch = append(batch, Invitation{DocumentID: id, RecipientID: rid, Email: address, Subject: subject, Message: message, Deadline: *deadline})
-			return nil
-		})
-		if err != nil {
-			return err
-		}
-		if len(batch) == 0 {
-			return ReleaseProblem{"Add at least one recipient."}
-		}
-		if len(missing) > 0 {
-			return ReleaseProblem{"Add a required signature for " + strings.Join(missing, ", ") + "."}
-		}
-		for i := range batch {
-			if err := issueLink(ctx, tx, owner, &batch[i]); err != nil {
-				return err
-			}
-		}
-		result, err := tx.Exec(ctx, "UPDATE documents SET status='sent', sent_at=clock_timestamp() WHERE id=$1 AND expires_at>clock_timestamp()", id)
-		if err != nil {
-			return err
-		}
-		if result.RowsAffected() != 1 {
-			return ReleaseProblem{"Choose a signing deadline in the future."}
-		}
-		_, err = tx.Exec(ctx, "INSERT INTO document_events(document_id,actor_user_id,event_type) VALUES($1,$2,'sent')", id, owner)
-		return err
+		var e error
+		batch, e = releaseLocked(ctx, tx, owner, id)
+		return e
 	})
 	if err != nil {
 		return nil, err
 	}
 	return batch, nil
+}
+
+func releaseLocked(ctx context.Context, tx pgx.Tx, owner, id int64) ([]Invitation, error) {
+	var batch []Invitation
+	var subject, message string
+	var deadline *time.Time
+	var hasPDF, future bool
+	err := tx.QueryRow(ctx, `SELECT coalesce(email_subject,''),coalesce(email_message,'')||CASE WHEN revision_of IS NULL THEN '' ELSE format(E'\nVersion %s: %s',version_no,change_summary) END,expires_at,
+    coalesce(expires_at>clock_timestamp(),false),
+    EXISTS(SELECT 1 FROM document_files WHERE document_id=$1 AND kind='original')
+    FROM documents WHERE id=$1`, id).Scan(&subject, &message, &deadline, &future, &hasPDF)
+	if err != nil {
+		return nil, err
+	}
+	if !hasPDF {
+		return nil, ReleaseProblem{"Upload an original PDF before sending."}
+	}
+	if strings.TrimSpace(subject) == "" || strings.ContainsAny(subject, "\r\n") {
+		return nil, ReleaseProblem{"Enter a nonblank, single-line subject."}
+	}
+	if !future {
+		return nil, ReleaseProblem{"Choose a signing deadline in the future."}
+	}
+	rows, err := tx.Query(ctx, `SELECT r.id,r.email,r.name,EXISTS(SELECT 1 FROM document_fields f WHERE f.document_id=r.document_id
+    AND f.recipient_id=r.id AND f.required AND f.field_type='signature')
+    FROM recipients r WHERE r.document_id=$1 ORDER BY r.id`, id)
+	if err != nil {
+		return nil, err
+	}
+	var missing []string
+	var rid int64
+	var address, name string
+	var required bool
+	_, err = pgx.ForEachRow(rows, []any{&rid, &address, &name, &required}, func() error {
+		if !required {
+			missing = append(missing, name+" ("+address+")")
+		}
+		batch = append(batch, Invitation{DocumentID: id, RecipientID: rid, Email: address, Subject: subject, Message: message, Deadline: *deadline})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(batch) == 0 {
+		return nil, ReleaseProblem{"Add at least one recipient."}
+	}
+	if len(missing) > 0 {
+		return nil, ReleaseProblem{"Add a required signature for " + strings.Join(missing, ", ") + "."}
+	}
+	for i := range batch {
+		if err := issueLink(ctx, tx, owner, &batch[i]); err != nil {
+			return nil, err
+		}
+	}
+	result, err := tx.Exec(ctx, "UPDATE documents SET status='sent', sent_at=clock_timestamp() WHERE id=$1 AND expires_at>clock_timestamp()", id)
+	if err != nil {
+		return nil, err
+	}
+	if result.RowsAffected() != 1 {
+		return nil, ReleaseProblem{"Choose a signing deadline in the future."}
+	}
+	_, err = tx.Exec(ctx, "INSERT INTO document_events(document_id,actor_user_id,event_type) VALUES($1,$2,'sent')", id, owner)
+	return batch, err
 }
 
 func (s Store) ReplaceInvitation(ctx context.Context, owner, id, rid int64) (Invitation, error) {
@@ -121,7 +136,7 @@ func (s Store) ReplaceInvitation(ctx context.Context, owner, id, rid int64) (Inv
 		var open bool
 		var deadline *time.Time
 		err := tx.QueryRow(ctx, `SELECT status IN ('sent','viewed') AND coalesce(expires_at>clock_timestamp(),false),
-    coalesce(email_subject,''),coalesce(email_message,''),expires_at FROM documents WHERE owner_id=$1 AND id=$2 FOR UPDATE`,
+    coalesce(email_subject,''),coalesce(email_message,'')||CASE WHEN revision_of IS NULL THEN '' ELSE format(E'\nVersion %s: %s',version_no,change_summary) END,expires_at FROM documents WHERE owner_id=$1 AND id=$2 FOR UPDATE`,
 			owner, id).Scan(&open, &invite.Subject, &invite.Message, &deadline)
 		if err != nil {
 			return err

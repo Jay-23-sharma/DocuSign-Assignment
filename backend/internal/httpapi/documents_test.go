@@ -66,7 +66,7 @@ func (f *docFixture) sender() (int64, *http.Cookie) {
 		f.t.Fatal(err)
 	}
 	f.t.Cleanup(func() {
-		for _, q := range []string{"DELETE FROM signing_email_codes WHERE session_id IN (SELECT ss.id FROM signing_sessions ss JOIN signing_links l ON l.id=ss.signing_link_id JOIN recipients r ON r.id=l.recipient_id JOIN documents d ON d.id=r.document_id WHERE d.owner_id=$1)", "DELETE FROM signing_sessions WHERE signing_link_id IN (SELECT l.id FROM signing_links l JOIN recipients r ON r.id=l.recipient_id JOIN documents d ON d.id=r.document_id WHERE d.owner_id=$1)", "DELETE FROM document_events WHERE document_id IN (SELECT id FROM documents WHERE owner_id=$1)", "DELETE FROM signing_links WHERE recipient_id IN (SELECT r.id FROM recipients r JOIN documents d ON d.id=r.document_id WHERE d.owner_id=$1)", "DELETE FROM document_fields WHERE document_id IN (SELECT id FROM documents WHERE owner_id=$1)", "DELETE FROM recipients WHERE document_id IN (SELECT id FROM documents WHERE owner_id=$1)", "DELETE FROM document_files WHERE document_id IN (SELECT id FROM documents WHERE owner_id=$1)", "DELETE FROM documents WHERE owner_id=$1", "DELETE FROM users WHERE id=$1"} {
+		for _, q := range []string{"UPDATE documents SET revision_issue_id=NULL WHERE owner_id=$1", "DELETE FROM clause_issues WHERE document_id IN(SELECT id FROM documents WHERE owner_id=$1)", "DELETE FROM signing_email_codes WHERE session_id IN (SELECT ss.id FROM signing_sessions ss JOIN signing_links l ON l.id=ss.signing_link_id JOIN recipients r ON r.id=l.recipient_id JOIN documents d ON d.id=r.document_id WHERE d.owner_id=$1)", "DELETE FROM signing_sessions WHERE signing_link_id IN (SELECT l.id FROM signing_links l JOIN recipients r ON r.id=l.recipient_id JOIN documents d ON d.id=r.document_id WHERE d.owner_id=$1)", "DELETE FROM document_events WHERE document_id IN (SELECT id FROM documents WHERE owner_id=$1)", "DELETE FROM signing_links WHERE recipient_id IN (SELECT r.id FROM recipients r JOIN documents d ON d.id=r.document_id WHERE d.owner_id=$1)", "DELETE FROM document_fields WHERE document_id IN (SELECT id FROM documents WHERE owner_id=$1)", "DELETE FROM recipients WHERE document_id IN (SELECT id FROM documents WHERE owner_id=$1)", "DELETE FROM document_files WHERE document_id IN (SELECT id FROM documents WHERE owner_id=$1)", "DELETE FROM documents WHERE owner_id=$1", "DELETE FROM users WHERE id=$1"} {
 			if _, err := f.pool.Exec(ctx, q, id); err != nil {
 				f.t.Error(err)
 			}
@@ -85,6 +85,10 @@ type part struct {
 }
 
 func (f *docFixture) upload(c *http.Cookie, parts ...part) *httptest.ResponseRecorder {
+	return f.uploadAt("/api/documents", c, parts...)
+}
+
+func (f *docFixture) uploadAt(path string, c *http.Cookie, parts ...part) *httptest.ResponseRecorder {
 	f.t.Helper()
 	var body bytes.Buffer
 	m := multipart.NewWriter(&body)
@@ -104,7 +108,7 @@ func (f *docFixture) upload(c *http.Cookie, parts ...part) *httptest.ResponseRec
 		}
 	}
 	m.Close()
-	r := httptest.NewRequest("POST", "/api/documents", &body)
+	r := httptest.NewRequest("POST", path, &body)
 	r.Header.Set("Content-Type", m.FormDataContentType())
 	if c != nil {
 		r.AddCookie(c)

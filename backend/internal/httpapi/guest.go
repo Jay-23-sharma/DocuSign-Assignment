@@ -8,12 +8,14 @@ import (
 	"strconv"
 	"time"
 
+	"signing-app/backend/internal/auth"
 	"signing-app/backend/internal/signing"
 )
 
 const guestCookie = "localsign_guest"
 
 type guestAPI struct {
+	cookies *auth.SenderCookies
 	service signing.Service
 	secure  bool
 	mail    accountMailer
@@ -34,16 +36,19 @@ func (a guestAPI) routes(mux *http.ServeMux) {
 			}
 		})
 	}
+	handle("GET /api/signing/issues", a.guestDiscussion)
+	handle("POST /api/signing/issues", a.guestDiscussion)
+	handle("POST /api/signing/issues/{issue}", a.guestDiscussion)
 	handle("POST /api/signing/sessions", a.exchange)
 	handle("GET /api/signing/session", func(w http.ResponseWriter, r *http.Request) error {
-		state, e := a.service.State(r.Context(), credentials(r))
+		state, e := a.service.State(r.Context(), a.credentials(r))
 		if e != nil {
 			return e
 		}
 		return json.NewEncoder(w).Encode(map[string]string{"state": state})
 	})
 	handle("POST /api/signing/session/email-code", func(w http.ResponseWriter, r *http.Request) error {
-		email, code, e := a.service.IssueCode(r.Context(), credentials(r))
+		email, code, e := a.service.IssueCode(r.Context(), a.credentials(r))
 		if e != nil {
 			return e
 		}
@@ -58,21 +63,21 @@ func (a guestAPI) routes(mux *http.ServeMux) {
 		if !decode(w, r, &in) {
 			return nil
 		}
-		if e := a.service.VerifyCode(r.Context(), credentials(r), in.Code); e != nil {
+		if e := a.service.VerifyCode(r.Context(), a.credentials(r), in.Code); e != nil {
 			return e
 		}
 		w.WriteHeader(204)
 		return nil
 	})
 	handle("GET /api/signing/document", func(w http.ResponseWriter, r *http.Request) error {
-		doc, e := a.service.Document(r.Context(), credentials(r))
+		doc, e := a.service.Document(r.Context(), a.credentials(r))
 		if e != nil {
 			return e
 		}
 		return json.NewEncoder(w).Encode(doc)
 	})
 	handle("GET /api/signing/files/original", func(w http.ResponseWriter, r *http.Request) error {
-		f, e := a.service.Original(r.Context(), credentials(r), r.Method == "GET")
+		f, e := a.service.Original(r.Context(), a.credentials(r), r.Method == "GET")
 		if e != nil {
 			return e
 		}
@@ -83,7 +88,7 @@ func (a guestAPI) routes(mux *http.ServeMux) {
 		return nil
 	})
 	handle("POST /api/signing/signatures", func(w http.ResponseWriter, r *http.Request) error {
-		c := credentials(r)
+		c := a.credentials(r)
 		state, e := a.service.State(r.Context(), c)
 		if e != nil {
 			return e
@@ -112,7 +117,7 @@ func (a guestAPI) routes(mux *http.ServeMux) {
 		if dec.Decode(&in) != nil || in.Answers == nil || dec.Decode(&struct{}{}) != io.EOF {
 			return signing.Problem{Status: 400, Message: "Provide an array of assigned answers."}
 		}
-		if e := a.service.Submit(r.Context(), credentials(r), in.Answers); e != nil {
+		if e := a.service.Submit(r.Context(), a.credentials(r), in.Answers); e != nil {
 			return e
 		}
 		return json.NewEncoder(w).Encode(map[string]string{"status": "signed"})
@@ -125,14 +130,19 @@ func (a guestAPI) routes(mux *http.ServeMux) {
 		if !in.Confirm {
 			return signing.Problem{Status: 400, Message: "Confirm the decision to decline."}
 		}
-		if e := a.service.Decline(r.Context(), credentials(r)); e != nil {
+		if e := a.service.Decline(r.Context(), a.credentials(r)); e != nil {
 			return e
 		}
 		return json.NewEncoder(w).Encode(map[string]string{"status": "declined"})
 	})
 }
-func credentials(r *http.Request) signing.Credentials {
+func (a guestAPI) credentials(r *http.Request) signing.Credentials {
 	var c signing.Credentials
+	if cookie, err := r.Cookie(auth.SenderCookieName); err == nil {
+		if id, err := a.cookies.Decode(cookie.Value); err == nil {
+			c.AccountID = id
+		}
+	}
 	if cookie, e := r.Cookie(guestCookie); e == nil {
 		c.Cookie = cookie.Value
 	}
@@ -148,6 +158,31 @@ func (a guestAPI) exchange(w http.ResponseWriter, r *http.Request) error {
 	if e != nil {
 		return e
 	}
+	return a.writeTicket(w, t)
+}
+func (a guestAPI) received(w http.ResponseWriter, r *http.Request, s auth.Sender) {
+	id, ok := documentID(w, r)
+	if !ok {
+		return
+	}
+	rid, e := strconv.ParseInt(r.PathValue("recipient"), 10, 64)
+	if e != nil || rid <= 0 {
+		registrationError(w, 404, "Received document not found.")
+		return
+	}
+	ticket, e := a.service.ExchangeReceived(r.Context(), id, rid, s.Email)
+	if e != nil {
+		var problem signing.Problem
+		if errors.As(e, &problem) {
+			registrationError(w, problem.Status, "This request is no longer available to sign from this account.")
+		} else {
+			registrationError(w, 500, "Signing is temporarily unavailable.")
+		}
+		return
+	}
+	_ = a.writeTicket(w, ticket)
+}
+func (a guestAPI) writeTicket(w http.ResponseWriter, t signing.Ticket) error {
 	http.SetCookie(w, &http.Cookie{Name: guestCookie, Value: t.Secret, Path: "/api/signing", HttpOnly: true, Secure: a.secure, SameSite: http.SameSiteStrictMode, Expires: t.Expiry})
 	return json.NewEncoder(w).Encode(map[string]int64{"session_id": t.ID})
 }

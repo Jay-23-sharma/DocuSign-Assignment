@@ -1,24 +1,18 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { boxStyle } from "../../components/pdf/fieldGeometry";
 import { SignatureInput } from "./SignatureInput";
-import type { Field } from "../prepare/types";
+import { answerKey, requiredProgress, submission, type Assigned, type Answer, type DraftAnswers } from "./answers";
+
+import { Highlight, MarkPage, Thread, type Mark, type Discussion } from "../clauses/Clause";
 
 const PdfViewer = lazy(() => import("../../components/pdf/PdfViewer"));
-type Assigned = Field & { id: number };
 type GuestDoc = {
+  version:number; change_summary?:string;
   title: string;
   recipient_name: string;
   page_count: number;
   fields: Assigned[];
 };
-type Answer = {
-  id: number;
-  text?: string;
-  checked?: boolean;
-  method?: string;
-  reference?: string;
-};
-
 class ClosedAccess extends Error {}
 
 async function request(path: string, session: number, init: RequestInit = {}) {
@@ -44,12 +38,12 @@ function post(data: unknown): RequestInit {
     body: JSON.stringify(data),
   };
 }
-export function Guest() {
+export function Guest({ received }: { received?: { document: string; recipient: string } }) {
   const token = location.hash.slice(1);
   const [session, setSession] = useState<number>(
-    token ? 0 : history.state?.guestSession || 0,
+    token || received ? 0 : history.state?.guestSession || 0,
   );
-  const [state, setState] = useState(session ? "loading" : "landing");
+  const [state, setState] = useState(session || received ? "loading" : "landing");
   const [doc, setDoc] = useState<GuestDoc | null>(null),
     [code, setCode] = useState("");
   const [busy, setBusy] = useState(false),
@@ -57,8 +51,25 @@ export function Guest() {
     [notice, setNotice] = useState("");
   const [page, setPage] = useState(1),
     [selected, select] = useState(0);
-  const [answers, setAnswers] = useState<Record<number, Answer>>({});
+  const [answers, setAnswers] = useState<DraftAnswers>({});
   const [confirmDecline, setConfirmDecline] = useState(false);
+  const [discussion,setDiscussion]=useState<Discussion>({issues:[],paused:false});
+  const [asking,setAsking]=useState(false),[mark,setMark]=useState<Mark|null>(null);
+  const [question,setQuestion]=useState(""),[label,setLabel]=useState(""),[confirmation,setConfirmation]=useState("");
+  async function refreshQuestions(){setDiscussion(await (await request("issues",session)).json())}
+  useEffect(()=>{
+    if(state!=="verified")return;
+    let active=true;
+    async function poll(){try{
+      const data=await (await request("issues",session)).json();if(active)setDiscussion(data);
+    }catch(e){if(active && e instanceof ClosedAccess){setState("closed");setDoc(null);setError(e.message)}}}
+    void poll();const timer=setInterval(poll,8000);return ()=>{active=false;clearInterval(timer)};
+  },[state,session]);
+  async function ask(){
+    if(!mark)throw new Error("Mark the clause on the PDF first.");
+    await request("issues",session,post({...mark,confirmation,question,label}));
+    setAsking(false);setQuestion("");setLabel("");await refreshQuestions();
+  }
   async function run(fn: () => Promise<void>) {
     setBusy(true);
     setError("");
@@ -89,9 +100,11 @@ export function Guest() {
     }
     setState(phase);
     setNotice("");
+    return phase;
   }
   useEffect(() => {
-    if (session) void run(() => load(session));
+    if (session) void run(async () => { await load(session); });
+    else if (received) void run(open);
   }, []);
   async function sendCode(id: number) {
     await request("session/email-code", id, post({}));
@@ -99,12 +112,14 @@ export function Guest() {
   }
   async function open() {
     const { session_id } = await (
-      await request("sessions", 0, post({ token }))
+      await (received
+        ? request(`received/${received.document}/${received.recipient}/sessions`, 0, post({}))
+        : request("sessions", 0, post({ token })))
     ).json();
-    history.replaceState({ guestSession: session_id }, "", "/sign");
+    history.replaceState({ guestSession: session_id, received: !!received }, "", "/sign");
     setSession(session_id);
-    setState("code");
-    await sendCode(session_id);
+    setState("loading");
+    if (await load(session_id) === "code") await sendCode(session_id);
   }
   async function verify() {
     await request("session/verify-code", session, post({ code }));
@@ -115,10 +130,10 @@ export function Guest() {
     select(f.id);
     setPage(f.page_number);
   }
-  function update(a: Answer) {
-    setAnswers((old) => ({ ...old, [a.id]: a }));
+  function update(f: Assigned, a: Answer) {
+    setAnswers((old) => ({ ...old, [answerKey(f)]: a }));
   }
-  async function upload(id: number, method: string, file: Blob) {
+  async function upload(f: Assigned, method: string, file: Blob) {
     if (file.size > 2 * 1024 * 1024)
       throw new Error("Choose an image up to 2 MiB.");
     const result = await request("signatures?method=" + method, session, {
@@ -126,23 +141,18 @@ export function Guest() {
       body: file,
     });
     const { reference } = await result.json();
-    update({ id, method, reference });
+    update(f, { method, reference });
   }
   const field = doc?.fields.find((f) => f.id === selected);
+  const progress = requiredProgress(doc?.fields ?? [], answers);
   function next() {
-    const missing = doc?.fields.filter((f) => {
-      const a = answers[f.id];
-      return f.required && !(a?.text?.trim() || a?.checked || a?.reference);
-    });
-    if (missing?.length) {
-      choose(missing[0]);
+    if (progress.next) {
+      choose(progress.next);
       setNotice("Complete the selected required field.");
     } else setNotice("All required fields are filled.");
   }
   async function finish(decline: boolean) {
-    const filled = Object.values(answers).filter(
-      (a) => a.checked !== undefined || a.text?.trim() || a.reference,
-    );
+    const filled = submission(doc?.fields ?? [], answers);
     await request(
       decline ? "decline" : "submit",
       session,
@@ -153,10 +163,17 @@ export function Guest() {
     setDoc(null);
   }
   return (
-    <main className={doc ? "workspace" : ""}>
+    <main className={doc ? "workspace" : "invitation-card"}>
+      {(received || history.state?.received) && <a className="invitation-back" href="/?view=received"
+        aria-label="Back to received documents" title="Back to received documents">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M20 12H4m7-7-7 7 7 7" />
+        </svg>
+      </a>}
       <h1>{doc?.title || "Document invitation"}</h1>
       {state === "landing" &&
-        (token ? (
+        (token || received ? (
           <button disabled={busy} onClick={() => void run(open)}>
             Open document
           </button>
@@ -167,7 +184,7 @@ export function Guest() {
         (busy ? (
           <p>Loading signing session…</p>
         ) : (
-          <button onClick={() => void run(() => load(session))}>Retry</button>
+          <button onClick={() => void run(async () => { if (session) await load(session); else await open(); })}>Retry</button>
         ))}
       {state === "code" && (
         <form
@@ -200,9 +217,29 @@ export function Guest() {
       )}
       {state === "verified" && doc && (
         <>
-          <p>Signing as {doc.recipient_name}</p>
+          <p>Signing as {doc.recipient_name} · Version {doc.version}</p>
+          {doc.change_summary && <p>{doc.change_summary}</p>}
+          <section className="clause-panel">
+            {discussion.paused && <p role="status">Signing is paused while the sender and recipient review a clause. The deadline still applies.</p>}
+            {discussion.issues.map(i=><article key={i.id}><Thread issue={i}/>
+              <button onClick={()=>{setPage(i.page);setMark(i)}}>Show marked clause</button>
+              {i.status==="answered" && ["resolve","change"].map(action=><button key={action} disabled={busy}
+                onClick={()=>void run(async()=>{await request("issues/"+i.id,session,post({action}));await refreshQuestions()})}>
+                {action==="resolve"?"Resolved — continue signing":"I still need a change"}</button>)}
+            </article>)}
+            {asking?<form onSubmit={e=>{e.preventDefault();void run(ask)}}>
+              <p>Drag a rectangle or tap the clause on the PDF below. Your question pauses signing for everyone who still needs to sign.</p>
+              {mark && <p>Selected location on page {mark.page}</p>}
+              <label>Clause label (optional)<input value={label} onChange={e=>setLabel(e.target.value)}/></label>
+              <label>Your private question<textarea required value={question} onChange={e=>setQuestion(e.target.value)}/></label>
+              <button disabled={busy || !mark}>Send question</button>
+              <button type="button" disabled={busy} onClick={()=>{setAsking(false);setMark(null)}}>Cancel</button>
+            </form>:<button onClick={()=>{setMark(null);setConfirmation(crypto.randomUUID());setAsking(true)}}>Ask about a clause</button>}
+            <button disabled={busy} onClick={()=>void run(refreshQuestions)}>Refresh discussion</button>
+          </section>
           <div className="prepare-grid">
             <aside>
+              <p>{progress.filled} of {progress.total} required answers filled</p>
               <button onClick={next}>Next required field</button>
               <label>
                 Assigned field{" "}
@@ -228,22 +265,23 @@ export function Guest() {
                     {field.field_type}
                     {field.required ? " (required)" : ""}
                   </legend>
+                  {field.value_group_id && <p>Your answer appears in {doc.fields.filter(f => f.value_group_id === field.value_group_id).length} places.</p>}
                   {field.field_type === "signature" ? (
                     <SignatureInput
-                      value={answers[field.id] || {}}
+                      value={answers[answerKey(field)] || {}}
                       busy={busy}
-                      onChange={(v) => update({ id: field.id, ...v })}
+                      onChange={(v) => update(field, v)}
                       upload={(method, file) =>
-                        void run(() => upload(field.id, method, file))
+                        void run(() => upload(field, method, file))
                       }
                     />
                   ) : field.field_type === "checkbox" ? (
                     <label>
                       <input
                         type="checkbox"
-                        checked={answers[field.id]?.checked || false}
+                        checked={answers[answerKey(field)]?.checked || false}
                         onChange={(e) =>
-                          update({ id: field.id, checked: e.target.checked })
+                          update(field, { checked: e.target.checked })
                         }
                       />{" "}
                       Check this box
@@ -258,9 +296,9 @@ export function Guest() {
                             : "text"
                         }
                         maxLength={2000}
-                        value={answers[field.id]?.text || ""}
+                        value={answers[answerKey(field)]?.text || ""}
                         onChange={(e) =>
-                          update({ id: field.id, text: e.target.value })
+                          update(field, { text: e.target.value })
                         }
                       />
                     </label>
@@ -278,6 +316,8 @@ export function Guest() {
                   pages={doc.page_count}
                   overlay={(n) => (
                     <div className="field-overlay">
+                      {asking && <MarkPage page={n} mark={mark} onMark={setMark}/>}
+                      {!asking && mark?.page===n && <Highlight mark={mark}/>}
                       {doc.fields
                         .filter((f) => f.page_number === n)
                         .map((f) => (
@@ -291,7 +331,7 @@ export function Guest() {
                             style={boxStyle(f)}
                             onClick={() => choose(f)}
                           >
-                            {answers[f.id]?.text || f.field_type}
+                            {answers[answerKey(f)]?.text || f.field_type}
                             {f.required ? " *" : ""}
                           </button>
                         ))}
@@ -303,7 +343,7 @@ export function Guest() {
           </div>
           <div className="layout-actions">
             <button
-              disabled={busy || confirmDecline}
+              disabled={busy || confirmDecline || discussion.paused || asking}
               onClick={() => void run(() => finish(false))}
             >
               Finish and sign

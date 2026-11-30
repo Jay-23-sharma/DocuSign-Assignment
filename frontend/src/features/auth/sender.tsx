@@ -94,9 +94,9 @@ export function SenderPage({ documentId, prepare, review }: { documentId?: strin
       {identity.state === "signed-out" && "You are signed out."}
       {identity.state === "error" && "Your account could not be loaded."}
     </div>
-    {identity.state === "signed-out" && <nav aria-label="Account">
-      <a href="/login">Log in</a>
-      <a href="/register">Create account</a>
+    {identity.state === "signed-out" && <nav className="layout-actions" aria-label="Account">
+      <a className="document-action-link" href="/login">Log in</a>
+      <a className="document-action-link" href="/register">Create account</a>
     </nav>}
     {identity.state === "ready" && <>
       {logoutControl}

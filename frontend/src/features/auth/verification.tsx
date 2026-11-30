@@ -21,8 +21,8 @@ export function VerificationPage({ token }: { token: string }) {
     </div>
     {state !== "verified" && state !== "invalid" &&
       <button disabled={state === "busy"} onClick={verify}>Verify email</button>}
-    {state === "verified" && <a href="/login">Continue to login</a>}
-    {state !== "verified" && <a href="/resend-verification">Request a new verification link</a>}
+    {state === "verified" && <a className="document-action-link" href="/login">Continue to login</a>}
+    {state !== "verified" && <a className="document-action-link" href="/resend-verification">Request a new verification link</a>}
   </main>;
 }
 
@@ -51,6 +51,6 @@ export function ResendPage() {
       {state === "accepted" && "Request accepted. Check your inbox for an available verification link."}
       {state === "error" && "The request could not be completed. Please try again."}
     </div>
-    <a href="/login">Log in</a>
+    <a className="document-action-link" href="/login">Log in</a>
   </main>;
 }

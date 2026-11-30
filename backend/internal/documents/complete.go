@@ -200,9 +200,14 @@ func (s Store) CompletedFile(ctx context.Context, owner, id int64) (*os.File, st
 	if err != nil {
 		return nil, "", err
 	}
+	file, err := s.openVerified(key, expected)
+	return file, name, err
+}
+
+func (s Store) openVerified(key string, expected []byte) (*os.File, error) {
 	file, err := os.OpenInRoot(s.Dir, key)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	hash := sha256.New()
 	if _, err = io.Copy(hash, file); err == nil && !bytes.Equal(expected, hash.Sum(nil)) {
@@ -213,7 +218,7 @@ func (s Store) CompletedFile(ctx context.Context, owner, id int64) (*os.File, st
 	}
 	if err != nil {
 		file.Close()
-		return nil, "", err
+		return nil, err
 	}
-	return file, name, nil
+	return file, nil
 }

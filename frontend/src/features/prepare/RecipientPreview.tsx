@@ -29,7 +29,7 @@ export function RecipientPreview({ id, doc, recipient, switchTo, back }: {
   return <section>
     <div className="layout-actions">
       <button onClick={back}>Back to review</button>
-      <a href={"/documents/" + id + "/prepare"}>Edit fields</a>
+      <a className="document-action-link" href={"/documents/" + id + "/prepare"}>Edit fields</a>
     </div>
     <h2>Sender preview · {recipient.name}, {recipient.email}</h2>
     <p>{doc.title} · Read-only</p>

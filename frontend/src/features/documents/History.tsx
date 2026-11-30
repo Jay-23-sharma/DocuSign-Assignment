@@ -9,6 +9,11 @@ type Event = {
   recipient: string | null;
 };
 const names: Record<string, string> = {
+  clause_question: "Clause question raised",
+  revision_prepared: "Replacement draft created",
+  revision_discarded: "Replacement draft discarded",
+  revision_released: "Revised agreement sent",
+  superseded: "Replaced by a revised agreement",
   sent: "Sent",
   viewed: "Viewed",
   signed: "Signed",

@@ -44,6 +44,10 @@ func patchSettings(store documents.Store) senderHandler {
 				registrationError(w, 400, "Use a timestamp with a time zone for the deadline.")
 				return
 			}
+			if !deadline.After(time.Now()) {
+				registrationError(w, 400, "Choose today or a later signing deadline.")
+				return
+			}
 			settings.Deadline = &deadline
 		}
 		if err := store.SaveSettings(r.Context(), s.ID, id, settings, input.Deadline != nil); err != nil {
@@ -55,6 +59,7 @@ func patchSettings(store documents.Store) senderHandler {
 }
 
 type accountMailer interface {
+	Notify(email, subject, text, path string) error
 	SendCode(email, code string) error
 	verificationSender
 	SendInvitation(email, subject, message string, deadline time.Time, token string) error
@@ -79,7 +84,27 @@ func sendDocument(store documents.Store, sender accountMailer) senderHandler {
 		if !ok {
 			return
 		}
-		batch, err := store.Release(r.Context(), s.ID, id)
+		var batch []documents.Invitation
+		var err error
+		switch r.PathValue("decision") {
+		case "release":
+			var in struct{ Confirmed bool }
+			if !decode(w, r, &in) {
+				return
+			}
+			if !in.Confirmed {
+				registrationError(w, 400, "Confirm the revised PDF and placements.")
+				return
+			}
+			batch, err = store.RevisionDecision(r.Context(), s.ID, id, false)
+		case "discard":
+			batch, err = store.RevisionDecision(r.Context(), s.ID, id, true)
+		case "":
+			batch, err = store.Release(r.Context(), s.ID, id)
+		default:
+			http.NotFound(w, r)
+			return
+		}
 		var invalid documents.ReleaseProblem
 		switch {
 		case errors.Is(err, documents.ErrNotDraft):

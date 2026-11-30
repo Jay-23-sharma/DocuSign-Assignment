@@ -14,7 +14,7 @@ import (
 )
 
 func prepareError(w http.ResponseWriter, err error) {
-	if errors.Is(err, documents.ErrNotDraft) || errors.Is(err, documents.ErrFieldCountChanged) {
+	if errors.Is(err, documents.ErrNotDraft) || errors.Is(err, documents.ErrFieldCountChanged) || errors.Is(err, documents.ErrRevisionPeople) {
 		registrationError(w, 409, err.Error())
 		return
 	}

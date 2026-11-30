@@ -14,7 +14,14 @@ import (
 func Handler(pool *pgxpool.Pool, sender accountMailer, cookies *auth.SenderCookies, docs documents.Store) http.Handler {
 	mux := http.NewServeMux()
 	key, secure := cookies.GuestConfig()
-	guestAPI{signing.Service{Documents: docs, CodeKey: key}, secure, sender}.routes(mux)
+	guest := guestAPI{cookies: cookies, service: signing.Service{Documents: docs, CodeKey: key}, secure: secure, mail: sender}
+	guest.routes(mux)
+	mux.HandleFunc("GET /api/documents/{id}/accepted-signatures/{field}", withSender(pool, cookies, priorSignature(docs)))
+	mux.HandleFunc("GET /api/documents/{id}/issues", withSender(pool, cookies, senderDiscussion(docs, sender)))
+	mux.HandleFunc("POST /api/documents/{id}/issues/{issue}/reply", withSender(pool, cookies, senderDiscussion(docs, sender)))
+	mux.HandleFunc("POST /api/documents/{id}/issues/{issue}/revision", withSender(pool, cookies, uploadHandler(docs, true)))
+	mux.HandleFunc("POST /api/documents/{id}/revision/{decision}", withSender(pool, cookies, sendDocument(docs, sender)))
+	mux.HandleFunc("POST /api/signing/received/{id}/{recipient}/sessions", withSender(pool, cookies, guest.received))
 	mux.HandleFunc("POST /api/documents/{id}/void", withSender(pool, cookies, voidDocument(docs)))
 	mux.HandleFunc("POST /api/documents/{id}/send", withSender(pool, cookies, sendDocument(docs, sender)))
 	mux.HandleFunc("POST /api/documents/{id}/recipients/{recipientId}/resend", withSender(pool, cookies, resendInvitation(docs, sender)))
@@ -27,6 +34,7 @@ func Handler(pool *pgxpool.Pool, sender accountMailer, cookies *auth.SenderCooki
 	mux.HandleFunc("POST /api/documents", withSender(pool, cookies, uploadDocument(docs)))
 	mux.HandleFunc("GET /api/documents", withSender(pool, cookies, listDocuments(docs)))
 	mux.HandleFunc("GET /api/documents/{id}", withSender(pool, cookies, documentDetail(docs)))
+	mux.HandleFunc("POST /api/documents/{id}/reuse", withSender(pool, cookies, reuseDocument(docs)))
 	mux.HandleFunc("GET /api/documents/{id}/history", withSender(pool, cookies, documentHistory(docs)))
 	mux.HandleFunc("POST /api/documents/{id}/complete", withSender(pool, cookies, completeDocument(docs)))
 	mux.HandleFunc("GET /api/documents/{id}/files/completed", withSender(pool, cookies, completedPDF(docs)))

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -30,7 +31,8 @@ func (e uploadError) Error() string  { return e.message }
 func invalid(message string) error   { return uploadError{400, message} }
 func oversized(message string) error { return uploadError{413, message} }
 
-func uploadDocument(store documents.Store) senderHandler {
+func uploadDocument(store documents.Store) senderHandler { return uploadHandler(store, false) }
+func uploadHandler(store documents.Store, revision bool) senderHandler {
 	return func(w http.ResponseWriter, r *http.Request, sender auth.Sender) {
 		limitBytes := store.MaxBytes + documents.Overhead
 		if r.ContentLength > limitBytes {
@@ -38,13 +40,29 @@ func uploadDocument(store documents.Store) senderHandler {
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limitBytes)
-		draft, err := receiveDocument(r, store, sender.ID)
+		var source, issue int64
+		if revision {
+			var ok bool
+			source, ok = documentID(w, r)
+			if !ok {
+				return
+			}
+			issue, _ = strconv.ParseInt(r.PathValue("issue"), 10, 64)
+			if _, _, e := store.OriginalKey(r.Context(), sender.ID, source); e != nil {
+				documentError(w, e)
+				return
+			}
+		}
+		draft, err := receiveDocument(r, store, sender.ID, source, issue)
 		if err != nil {
 			var limit *http.MaxBytesError
 			var client uploadError
+			var problem documents.ReleaseProblem
 			switch {
 			case errors.As(err, &limit):
 				registrationError(w, 413, "Upload exceeds the request size limit.")
+			case errors.As(err, &problem):
+				registrationError(w, 409, problem.Error())
 			case errors.As(err, &client):
 				registrationError(w, client.status, client.message)
 			default:
@@ -65,7 +83,7 @@ func multipartError(err error) error {
 	return invalid("Invalid multipart upload.")
 }
 
-func receiveDocument(r *http.Request, store documents.Store, owner int64) (documents.Draft, error) {
+func receiveDocument(r *http.Request, store documents.Store, owner, source, issue int64) (documents.Draft, error) {
 	var none documents.Draft
 	reader, err := r.MultipartReader()
 	if err != nil {
@@ -109,7 +127,10 @@ func receiveDocument(r *http.Request, store documents.Store, owner int64) (docum
 			if file.Size > store.MaxBytes {
 				return none, oversized("PDF exceeds the file size limit.")
 			}
-		case "title":
+		case "title", "summary":
+			if (part.FormName() == "summary") != (source != 0) {
+				return none, invalid("Unexpected upload field.")
+			}
 			if hasTitle || part.FileName() != "" {
 				return none, invalid("Provide a single text title.")
 			}
@@ -135,6 +156,9 @@ func receiveDocument(r *http.Request, store documents.Store, owner int64) (docum
 	if file.Size == 0 {
 		return none, invalid("Choose one nonempty PDF file.")
 	}
+	if source != 0 && title == "" {
+		return none, invalid("Enter a change summary.")
+	}
 	if title == "" {
 		title = strings.TrimSpace(file.Filename)
 		if strings.HasSuffix(strings.ToLower(title), ".pdf") {
@@ -156,6 +180,9 @@ func receiveDocument(r *http.Request, store documents.Store, owner int64) (docum
 	}
 	if err = temp.Sync(); err != nil {
 		return none, err
+	}
+	if source != 0 {
+		return store.CreateRevision(r.Context(), owner, source, issue, title, r.URL.Query().Get("copy") == "true", temp.Name(), file, hash.Sum(nil))
 	}
 	return store.Save(r.Context(), owner, title, temp.Name(), file, hash.Sum(nil))
 }

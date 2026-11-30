@@ -1,5 +1,8 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 
+import { ReuseOriginal } from "./ReuseOriginal";
+import { SenderQuestions } from "../clauses/SenderQuestions";
+import { Highlight,type Issue } from "../clauses/Clause";
 import { History } from "./History";
 import { DeliveryResults } from "./DeliveryResults";
 import { Review } from "../prepare/Review";
@@ -65,6 +68,7 @@ export function Preview({
       setPending(false);
     }
   }
+  const [reusing, setReusing] = useState(false);
   const [confirmVoid, setConfirmVoid] = useState(false);
   async function voidRequest() {
     setPending(true);
@@ -86,6 +90,7 @@ export function Preview({
       setPending(false);
     }
   }
+  const [inspection,setInspection]=useState<Issue|null>(null),[page,setPage]=useState(1);
   const completed = doc?.status === "completed";
   const [showOriginal, setShowOriginal] = useState(false);
   const fileURL =
@@ -110,40 +115,43 @@ export function Preview({
       ) : (
         <>
           <h2>{doc.title}</h2>
+          <p>Version {doc.version}{doc.change_summary && " · "+doc.change_summary}</p>
+          {doc.revision_of && <a className="document-action-link" href={"/documents/"+doc.revision_of}>Earlier version · {doc.parent_status}</a>}
+          {doc.replacement && <a className="document-action-link" href={"/documents/"+doc.replacement}>Open version {doc.version+1}</a>}
           <p>
             Status:{" "}
             <strong>{doc.status[0].toUpperCase() + doc.status.slice(1)}</strong>
           </p>
-          {["sent", "viewed"].includes(doc.status) && (
+          {(doc.original || ["sent","viewed"].includes(doc.status)) && <div className="layout-actions">
+            {editable && <a className="document-action-link" href={"/documents/" + id + "/prepare"}>Prepare</a>}
+            {doc.original && !reusing && <button onClick={() => setReusing(true)}>Use original again</button>}
+            {["sent","viewed"].includes(doc.status) && !confirmVoid && <button className="secondary-action" onClick={() => setConfirmVoid(true)}>Void request</button>}
+          </div>}
+          {reusing && <ReuseOriginal id={id} doc={doc} close={() => setReusing(false)} />}
+          {confirmVoid && ["sent", "viewed"].includes(doc.status) && (
             <section>
-              {confirmVoid ? (
-                <>
+
                   <p>
                     Void this request? Outstanding recipients will lose signing
                     access. Previously accepted signatures will be kept.
                   </p>
-                  <button disabled={pending} onClick={() => void voidRequest()}>
+                  <div className="layout-actions"><button disabled={pending} onClick={() => void voidRequest()}>
                     Confirm void
-                  </button>{" "}
+                  </button>
                   <button
                     disabled={pending}
                     onClick={() => setConfirmVoid(false)}
                   >
                     Cancel
                   </button>
-                </>
-              ) : (
-                <button onClick={() => setConfirmVoid(true)}>
-                  Void request
-                </button>
-              )}
+                  </div>
             </section>
           )}
+          {doc.status!=="draft" && <SenderQuestions id={id} doc={doc} inspect={i=>{setInspection({...i});setShowOriginal(true);setPage(i.page)}}/>}
           {completionError && <p role="alert">{completionError}</p>}
           {doc.status !== "draft" && (
             <DeliveryResults id={id} doc={doc} onRefresh={setDoc} />
           )}
-          {editable && <a className="document-action-link" href={"/documents/" + id + "/prepare"}>Prepare</a>}
           {doc.status === "signed" && (
             <section>
               <p>All recipients have signed. The completed PDF is pending.</p>
@@ -176,15 +184,23 @@ export function Preview({
               </p>
             </section>
           )}
+          {!!doc.prior_signatures?.length && <section>
+            <h3>Signatures accepted on version {doc.version}</h3>
+            {doc.prior_signatures.map(s=><figure key={s.field_id}>
+              <figcaption>{s.recipient} · Page {s.page}</figcaption>
+              {s.method==="typed" ? <p>{s.text}</p> : <img className="prior-signature" src={"/api/documents/"+id+"/accepted-signatures/"+s.field_id} alt={"Accepted signature of "+s.recipient}/>}
+            </figure>)}
+          </section>}
           <History id={id} doc={doc} />
           {!doc.original ? (
-            <p>This draft has no original PDF.</p>
+            <p>Reuse is unavailable until this draft has an original PDF.</p>
           ) : (
             <Suspense fallback={<p>Loading viewer…</p>}>
               <PdfViewer
                 key={fileURL}
                 url={fileURL}
-                pages={doc.original.page_count}
+                page={page} onPage={setPage} pages={doc.original.page_count}
+                overlay={inspection && showOriginal ? n=>n===inspection.page && <Highlight mark={inspection} scroll/> : undefined}
               />
             </Suspense>
           )}

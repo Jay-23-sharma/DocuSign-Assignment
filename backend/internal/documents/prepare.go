@@ -34,6 +34,9 @@ func (s Store) editDraft(ctx context.Context, owner, id int64, edit func(pgx.Tx)
 func (s Store) SaveRecipient(ctx context.Context, owner, id, recipientID int64, name, email *string) (Recipient, error) {
 	var recipient Recipient
 	err := s.editDraft(ctx, owner, id, func(tx pgx.Tx) error {
+		if e := editablePeople(ctx, tx, id); e != nil {
+			return e
+		}
 		var row pgx.Row
 		if recipientID == 0 {
 			row = tx.QueryRow(ctx, `INSERT INTO recipients(document_id,name,email) VALUES($1,$2,$3) RETURNING id,name,email`, id, name, email)
@@ -46,10 +49,25 @@ func (s Store) SaveRecipient(ctx context.Context, owner, id, recipientID int64, 
 	return recipient, err
 }
 
+func editablePeople(ctx context.Context, tx pgx.Tx, id int64) error {
+	var revision bool
+	if e := tx.QueryRow(ctx, "SELECT revision_of IS NOT NULL FROM documents WHERE id=$1", id).Scan(&revision); e != nil {
+		return e
+	}
+	if revision {
+		return ErrRevisionPeople
+	}
+	return nil
+}
+
+var ErrRevisionPeople = errors.New("The revised agreement must retain its original recipients.")
 var ErrFieldCountChanged = errors.New("The saved fields changed. Review the deletion again.")
 
 func (s Store) DeleteRecipient(ctx context.Context, owner, id, recipientID int64, expectedCount *int64) error {
 	return s.editDraft(ctx, owner, id, func(tx pgx.Tx) error {
+		if e := editablePeople(ctx, tx, id); e != nil {
+			return e
+		}
 		removed, err := tx.Exec(ctx, "DELETE FROM document_fields WHERE document_id=$1 AND recipient_id=$2", id, recipientID)
 		if err != nil {
 			return err

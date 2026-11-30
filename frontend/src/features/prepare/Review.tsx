@@ -2,30 +2,31 @@ import { useState, type FormEvent } from "react";
 import { RecipientPreview } from "./RecipientPreview";
 import type { PrepareDetail } from "./types";
 
-function localTime(value: string | null) {
+function localDate(value: string | Date | null) {
   if (!value) return "";
   const date = new Date(value);
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
     .toISOString()
-    .slice(0, 19);
+    .slice(0, 10);
 }
 
 export function Review({ id, doc }: { id: string; doc: PrepareDetail }) {
   const base = "/api/documents/" + id;
   const storageKey = "localsign-review-" + id;
-  const saved = { subject: doc.email_subject ?? "", message: doc.email_message ?? "", deadline: localTime(doc.expires_at) };
+  const saved = { subject: doc.email_subject ?? "", message: doc.email_message ?? "", deadline: localDate(doc.expires_at) };
   const baseline = JSON.stringify(saved);
   const [settings, setSettings] = useState(() => {
     try {
       const draft = JSON.parse(sessionStorage.getItem(storageKey) ?? "null");
       if (draft?.baseline === baseline && typeof draft.subject === "string" &&
           typeof draft.message === "string" && typeof draft.deadline === "string") {
-        return { subject: draft.subject as string, message: draft.message as string, deadline: draft.deadline as string };
+        return { subject: draft.subject as string, message: draft.message as string, deadline: draft.deadline.slice(0, 10) as string };
       }
     } catch { /* Tab storage may be unavailable. */ }
     return saved;
   });
   const { subject, message, deadline } = settings;
+  const [today, setToday] = useState(() => localDate(new Date()));
   function changeSetting(change: Partial<typeof settings>) {
     const next = { ...settings, ...change };
     setSettings(next);
@@ -51,6 +52,14 @@ export function Review({ id, doc }: { id: string; doc: PrepareDetail }) {
     const release =
       (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") ===
       "send";
+    const currentDate = localDate(new Date());
+    setToday(currentDate);
+    if (deadline && deadline < currentDate) {
+      setNotice("");
+      setError("Choose today or a later signing deadline.");
+      return;
+    }
+    if(release && doc.revision_of && !window.confirm("Send revised version? This closes version "+(doc.version-1)+". Everyone must sign the replacement, including recipients who already signed. Confirm you reviewed the replacement PDF and its fields.")) return;
     setBusy(true);
     setNotice("");
     setError("");
@@ -61,7 +70,7 @@ export function Review({ id, doc }: { id: string; doc: PrepareDetail }) {
         body: JSON.stringify({
           email_subject: subject,
           email_message: message,
-          expires_at: deadline ? new Date(deadline).toISOString() : null,
+          expires_at: deadline ? new Date(deadline + "T23:59:59.999").toISOString() : null,
         }),
       });
       if (!response.ok)
@@ -74,7 +83,7 @@ export function Review({ id, doc }: { id: string; doc: PrepareDetail }) {
         setNotice("Settings saved.");
         return;
       }
-      const sent = await fetch(base + "/send", { method: "POST" });
+      const sent = await fetch(base + (doc.revision_of ? "/revision/release" : "/send"), { method: "POST", ...(doc.revision_of ? {headers:{"Content-Type":"application/json"},body:JSON.stringify({confirmed:true})} : {}) });
       if (!sent.ok)
         throw new Error(
           (await sent.json()).error || "Could not confirm release.",
@@ -92,6 +101,7 @@ export function Review({ id, doc }: { id: string; doc: PrepareDetail }) {
     <section>
       <a className="document-action-link" href={"/documents/" + id + "/prepare"}>Back to Prepare</a>
       <h2>Review and send</h2>
+      {doc.revision_of && <p>Version {doc.version} · {doc.change_summary}. Earlier version status · {doc.parent_status}.</p>}
       <section className="review-recipients" aria-labelledby="review-document-title">
         <h3 id="review-document-title">{doc.title}</h3>
         <div className="review-table-scroll">
@@ -149,23 +159,24 @@ export function Review({ id, doc }: { id: string; doc: PrepareDetail }) {
         </label>
         <input
           id="deadline"
-          type="datetime-local"
-          step="1"
+          type="date"
+          min={today}
+          onFocus={() => setToday(localDate(new Date()))}
           value={deadline}
           disabled={busy}
           onChange={(e) => changeSetting({ deadline: e.target.value })}
         />
         <button disabled={busy}>Save settings</button>
         <p>Sending locks the document, recipients, fields, and invitation settings.</p>
-        <button value="send" disabled={busy}>
-          Send invitations
+        <button value="send" disabled={busy || !!doc.revision_of && !["sent","viewed"].includes(doc.parent_status ?? "")}>
+          {doc.revision_of ? "Send revised version" : "Send invitations"}
         </button>
       </form>
       {notice && <p role="status">{notice}</p>}
       {error && (
         <div role="alert">
           {error}
-          <a href={"/documents/" + id}>Check document status</a>
+          <a className="document-action-link" href={"/documents/" + id}>Check document status</a>
         </div>
       )}
     </section>

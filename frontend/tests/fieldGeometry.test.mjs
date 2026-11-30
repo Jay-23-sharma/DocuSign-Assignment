@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  clauseRect,
   moveBox,
   resizeBox,
   pagePoint,
@@ -34,4 +35,22 @@ test("placing, moving and resizing at page edges produce positive, bounded decim
   assert.deepEqual(moveBox(b, -1, -2), { ...b, x: 0, y: 0 });
   const small = resizeBox(b, -1, 0);
   assert.ok(small.width > 0 && small.height > 0);
+});
+
+test("clause marks support reverse drags and bounded taps on rotated pages", () => {
+  const start = { x: 0.8, y: 0.4 },
+    end = { x: 0.2, y: 0.3 };
+  assert.deepEqual(clauseRect(start, end), {
+    x: 0.2,
+    y: 0.3,
+    width: 0.6,
+    height: 0.1,
+  });
+  assert.deepEqual(clauseRect(end, start), clauseRect(start, end));
+  assert.deepEqual(clauseRect({ x: 1, y: 1 }, { x: 1, y: 1 }), {
+    x: 0.88,
+    y: 0.96,
+    width: 0.12,
+    height: 0.04,
+  });
 });

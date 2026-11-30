@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"signing-app/backend/internal/documents"
 )
 
 type Answer struct {
@@ -60,6 +61,9 @@ func (s Service) value(g session, f Field, a Answer) (key *string, err error) {
 func (s Service) Submit(ctx context.Context, c Credentials, answers []Answer) error {
 	var finalizeID int64
 	err := s.withSession(ctx, c, true, func(tx pgx.Tx, g session) error {
+		if g.status == "superseded" {
+			return closed
+		}
 		if g.recipientStatus == "signed" {
 			if g.status == "signed" {
 				finalizeID = g.doc
@@ -68,6 +72,13 @@ func (s Service) Submit(ctx context.Context, c Credentials, answers []Answer) er
 		}
 		if !g.open() {
 			return closed
+		}
+		var paused bool
+		if e := tx.QueryRow(ctx, "SELECT "+documents.PauseSQL, g.doc).Scan(&paused); e != nil {
+			return e
+		}
+		if paused {
+			return Problem{422, "Signing is paused while a question or replacement draft is open."}
 		}
 		assigned, e := fields(ctx, tx, g)
 		if e != nil {
@@ -81,8 +92,31 @@ func (s Service) Submit(ctx context.Context, c Credentials, answers []Answer) er
 			provided[a.ID] = a
 		}
 		keys := map[int64]*string{}
+		shared := make(map[string]string)
 		for _, f := range assigned {
 			a, ok := provided[f.ID]
+			delete(provided, f.ID)
+			if f.Group != nil {
+				// A missing placement and a blank optional placement both mean no answer.
+				// Compare every assigned row, including omissions, before writing anything.
+				value := ""
+				if ok {
+					if a.Checked != nil || a.Reference != nil || a.Method != nil {
+						return invalidAnswer
+					}
+					if a.Text != nil && strings.TrimSpace(*a.Text) != "" {
+						value = *a.Text
+						if strings.ContainsAny(value, "\r\n") {
+							return invalidAnswer
+						}
+					}
+					ok = value != ""
+				}
+				if prior, seen := shared[*f.Group]; seen && prior != value {
+					return invalidAnswer
+				}
+				shared[*f.Group] = value
+			}
 			if !ok {
 				if f.Required {
 					return invalidAnswer
@@ -93,12 +127,14 @@ func (s Service) Submit(ctx context.Context, c Credentials, answers []Answer) er
 			if e != nil {
 				return e
 			}
-			delete(provided, f.ID)
 		}
 		if len(provided) > 0 {
 			return invalidAnswer
 		}
 		for _, a := range answers {
+			if _, populated := keys[a.ID]; !populated {
+				continue
+			}
 			_, e = tx.Exec(ctx, `UPDATE document_fields SET text_value=$1,checked_value=$2,signature_method=$3,signature_storage_key=$4,submitted_at=clock_timestamp() WHERE id=$5 AND recipient_id=$6 AND document_id=$7`, a.Text, a.Checked, a.Method, keys[a.ID], a.ID, g.recipient, g.doc)
 			if e != nil {
 				return e

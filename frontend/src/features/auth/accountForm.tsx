@@ -78,7 +78,11 @@ export function AccountForm({ mode }: { mode: "register" | "login" }) {
         {error && <p role="alert">{error}</p>}
         <button disabled={pending}>{title}</button>
       </form>}
-    <a href={registering ? "/login" : "/register"}>{registering ? "Log in" : "Create account"}</a>
-    <a href="/resend-verification">Request a new verification link</a>
+    <nav className="layout-actions" aria-label="Account actions">
+      <a className="document-action-link" href={registering ? "/login" : "/register"}>
+        {registering ? "Log in" : "Create account"}
+      </a>
+      <a className="document-action-link" href="/resend-verification">Request a new verification link</a>
+    </nav>
   </main>;
 }

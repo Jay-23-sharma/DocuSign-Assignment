@@ -12,14 +12,19 @@ type Field struct {
 	documents.Field
 }
 type Document struct {
-	Title  string  `json:"title"`
-	Name   string  `json:"recipient_name"`
-	Pages  int     `json:"page_count"`
-	Fields []Field `json:"fields"`
+	Version int     `json:"version"`
+	Summary string  `json:"change_summary,omitempty"`
+	Title   string  `json:"title"`
+	Name    string  `json:"recipient_name"`
+	Pages   int     `json:"page_count"`
+	Fields  []Field `json:"fields"`
 }
 
 func (s Service) State(ctx context.Context, c Credentials) (state string, err error) {
 	err = s.withSession(ctx, c, false, func(tx pgx.Tx, g session) error {
+		if g.status == "superseded" {
+			return closed
+		}
 		if g.verified && (g.recipientStatus == "signed" || g.recipientStatus == "declined") {
 			state = g.recipientStatus
 			return nil
@@ -36,13 +41,13 @@ func (s Service) State(ctx context.Context, c Credentials) (state string, err er
 	return
 }
 func fields(ctx context.Context, tx pgx.Tx, g session) ([]Field, error) {
-	rows, e := tx.Query(ctx, `SELECT id,recipient_id,field_type,page_number,x,y,width,height,required FROM document_fields WHERE document_id=$1 AND recipient_id=$2 ORDER BY page_number,y,x,id`, g.doc, g.recipient)
+	rows, e := tx.Query(ctx, `SELECT id,recipient_id,field_type,page_number,x,y,width,height,required,value_group_id::text FROM document_fields WHERE document_id=$1 AND recipient_id=$2 ORDER BY page_number,y,x,id`, g.doc, g.recipient)
 	if e != nil {
 		return nil, e
 	}
 	var f Field
 	out := []Field{}
-	_, e = pgx.ForEachRow(rows, []any{&f.ID, &f.RecipientID, &f.Type, &f.Page, &f.X, &f.Y, &f.Width, &f.Height, &f.Required}, func() error { out = append(out, f); return nil })
+	_, e = pgx.ForEachRow(rows, []any{&f.ID, &f.RecipientID, &f.Type, &f.Page, &f.X, &f.Y, &f.Width, &f.Height, &f.Required, &f.Group}, func() error { out = append(out, f); return nil })
 	return out, e
 }
 func (s Service) Document(ctx context.Context, c Credentials) (out Document, err error) {
@@ -50,7 +55,7 @@ func (s Service) Document(ctx context.Context, c Credentials) (out Document, err
 		if !g.open() {
 			return closed
 		}
-		e := tx.QueryRow(ctx, `SELECT d.title,r.name,f.page_count FROM documents d JOIN document_files f ON f.document_id=d.id AND f.kind='original' JOIN recipients r ON r.document_id=d.id WHERE d.id=$1 AND r.id=$2`, g.doc, g.recipient).Scan(&out.Title, &out.Name, &out.Pages)
+		e := tx.QueryRow(ctx, `SELECT d.version_no,coalesce(d.change_summary,''),d.title,r.name,f.page_count FROM documents d JOIN document_files f ON f.document_id=d.id AND f.kind='original' JOIN recipients r ON r.document_id=d.id WHERE d.id=$1 AND r.id=$2`, g.doc, g.recipient).Scan(&out.Version, &out.Summary, &out.Title, &out.Name, &out.Pages)
 		if e != nil {
 			return e
 		}

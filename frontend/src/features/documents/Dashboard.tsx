@@ -1,8 +1,19 @@
 import { useEffect, useState, type ReactNode, type FormEvent } from "react";
 
-type Summary = { id: number; title: string; status: string; created_at: string; owned:boolean; sender:string; signed_count:number; recipient_count:number };
-const statuses = ["draft", "sent", "viewed", "signed", "completed", "declined", "voided", "expired"];
+type Person = {id:number; name:string; status:string};
+type Summary = {version:number;  addressed_to?: Person[]; recipients?: Person[]; id: number; title: string; status: string; created_at: string; owned:boolean; sender:string; signed_count:number; recipient_count:number };
+const statuses = ["draft", "sent", "viewed", "signed", "completed", "declined", "voided", "expired","superseded"];
 const label = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
+
+function ReceivedTitle({ doc }: { doc: Summary }) {
+  const assigned = doc.addressed_to ?? [];
+  const open = ["sent","viewed"].includes(doc.status);
+  const eligible = assigned.filter(p => open && ["pending","viewed"].includes(p.status));
+  const path = (p: Person) => "/received/" + doc.id + "/" + p.id;
+  if (eligible.length === 1) return <a href={path(eligible[0])}>{doc.title}</a>;
+  return <>{doc.title}{eligible.map(p => <a key={p.id} href={path(p)}>Sign as {p.name}</a>)}
+    {!eligible.length && assigned.map(p => <small key={p.id} className="invitation-note">{p.name} · {label(p.status)}</small>)}</>;
+}
 
 function UploadForm({ uploaded }: { uploaded: () => void }) {
   const [file, setFile] = useState<File | null>(null);
@@ -61,7 +72,7 @@ const views = { all: "All documents", sent: "Sent by me", received: "Received by
 type View = keyof typeof views;
 
 export function Dashboard({name, logoutControl}: {name: string; logoutControl: ReactNode}) {
-  const [view, setView] = useState<View>("all");
+  const [view, setView] = useState<View>(() => new URLSearchParams(location.search).get("view") === "received" ? "received" : "all");
   const [uploading, setUploading] = useState(false);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("");
@@ -110,12 +121,18 @@ export function Dashboard({name, logoutControl}: {name: string; logoutControl: R
       {failed ? <div role="alert"><p>Documents could not be loaded.</p><button onClick={() => setRevision(n => n + 1)}>Retry</button></div>
         : list === null ? <p role="status">Loading documents…</p>
         : !list.length ? <p role="status">{query || status ? "No matching documents." : "No documents yet."}</p>
-        : <div className="document-table"><table><thead><tr><th>Title</th><th>Sender</th><th>Status</th><th>Signatures</th><th>Upload date</th></tr></thead>
+        : <div className="document-table"><table><thead><tr><th>Title</th><th>Sender</th><th>Document status</th><th>Signing progress</th><th>Upload date</th></tr></thead>
           <tbody>{list.map(doc => <tr key={doc.id}>
-            <td>{doc.owned ? <a href={"/documents/" + doc.id}>{doc.title}</a> : <>{doc.title}{["sent","viewed"].includes(doc.status)&&<small className="invitation-note">Open your email invitation to sign.</small>}</>}</td>
+            <td>{doc.owned && view !== "received" ? <a href={"/documents/" + doc.id}>{doc.title}</a> : <ReceivedTitle doc={doc} />}{doc.version>1 && <small> · Version {doc.version}</small>}</td>
             <td>{doc.owned?"You":doc.sender}</td>
             <td><span className="status-pill" data-status={doc.status}>{label(doc.status)}</span></td>
-            <td>{doc.status==="draft"?"—":doc.signed_count+" of "+doc.recipient_count}</td>
+            <td>{doc.status==="draft"?"—":doc.signed_count+" of "+doc.recipient_count}
+              {doc.recipients?.length ? <ul className="recipient-progress">
+                {doc.recipients.map(person => <li key={person.id}><span>{person.name}</span>
+                  <span className="status-pill" data-status={person.status}>{label(person.status)}</span>
+                </li>)}
+              </ul> : null}
+            </td>
             <td><time dateTime={doc.created_at}>{new Date(doc.created_at).toLocaleDateString()}</time></td>
           </tr>)}</tbody></table></div>}
     </section>

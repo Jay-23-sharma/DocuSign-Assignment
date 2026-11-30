@@ -133,3 +133,44 @@ func TestDraftLayout(t *testing.T) {
 		f.call(method, fmt.Sprintf("%s/recipients/%d", url, asha.ID), `{"name":"Test"}`, owner, 409)
 	}
 }
+
+func TestValueGroupLayout(t *testing.T) {
+	d := releaseFixture(t)
+	group := "094902bb-0754-4171-8e5b-a7ce47cb5000"
+	box := documents.Field{RecipientID: d.ravi.ID, Type: "name", Required: true, Page: 1, Width: .2, Height: .06, Group: &group}
+	layout := []documents.Field{box, box, box}
+	layout[1].Page = 2
+	layout[2].Page = 3
+	put := func(list []documents.Field, status int) {
+		body, err := json.Marshal(map[string]any{"fields": list})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.call("PUT", d.url+"/fields", string(body), d.cookie, status)
+	}
+	check := func() {
+		fields := d.detail().Fields
+		if len(fields) != 3 {
+			t.Fatal(fields)
+		}
+		for _, f := range fields {
+			if f.Group == nil || *f.Group != group || f.Type != "name" || f.RecipientID != d.ravi.ID || !f.Required {
+				t.Fatal(f)
+			}
+		}
+	}
+	for range 2 {
+		put(layout, 204)
+		check()
+	}
+	for _, bad := range []func(*documents.Field){func(f *documents.Field) { f.RecipientID = d.asha.ID }, func(f *documents.Field) { f.Type = "text" }, func(f *documents.Field) { f.Required = false }, func(f *documents.Field) { f.Type = "date" }} {
+		invalid := append([]documents.Field(nil), layout...)
+		bad(&invalid[0])
+		put(invalid, 400)
+		check()
+	}
+	put(layout[:1], 204)
+	if d.detail().Fields[0].Group != nil {
+		t.Fatal("singleton group persisted")
+	}
+}

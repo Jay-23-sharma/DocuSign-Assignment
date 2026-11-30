@@ -77,7 +77,7 @@ export function DeliveryResults({
                 <br />
                 {p.email}
               </td>
-              <td>{p.status}</td>
+              <td><span className="status-pill" data-status={p.status}>{p.status ? p.status[0].toUpperCase() + p.status.slice(1) : "Unknown"}</span></td>
               <td>{labels[p.delivery_status ?? "unconfirmed"]}</td>
               <td>
                 {open && ["pending", "viewed"].includes(p.status ?? "") && (

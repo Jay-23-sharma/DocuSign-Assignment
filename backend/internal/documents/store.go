@@ -64,8 +64,13 @@ func (s Store) Save(ctx context.Context, owner int64, title, tempPath string, fi
 	if err != nil {
 		return Draft{}, err
 	}
+	return s.publishOriginal(ctx, tx, draft, tempPath, file, digest)
+}
+
+// publishOriginal owns the commit so uploads and reuse have identical file rollback semantics.
+func (s Store) publishOriginal(ctx context.Context, tx pgx.Tx, draft Draft, tempPath string, file Original, digest []byte) (Draft, error) {
 	key := fmt.Sprintf("%d/original.pdf", draft.ID)
-	_, err = tx.Exec(ctx, `INSERT INTO document_files(document_id,kind,storage_key,original_filename,size_bytes,page_count,sha256)
+	_, err := tx.Exec(ctx, `INSERT INTO document_files(document_id,kind,storage_key,original_filename,size_bytes,page_count,sha256)
  VALUES($1,'original',$2,$3,$4,$5,$6)`, draft.ID, key, file.Filename, file.Size, file.Pages, digest)
 	if err != nil {
 		return Draft{}, err

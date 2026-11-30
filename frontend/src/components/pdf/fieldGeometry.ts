@@ -33,3 +33,25 @@ export function boxStyle(box: Rect) {
     height: box.height * 100 + "%",
   };
 }
+
+// Coordinates are relative to the displayed (already rotated) PDF page.
+export function clauseRect(
+  start: { x: number; y: number },
+  end: { x: number; y: number },
+): Rect {
+  const width = Math.abs(start.x - end.x),
+    height = Math.abs(start.y - end.y);
+  if (width < 0.008 && height < 0.008) {
+    return moveBox(
+      { x: 0, y: 0, width: 0.12, height: 0.04 },
+      start.x - 0.06,
+      start.y - 0.02,
+    );
+  }
+  const origin = moveBox(
+    { x: 0, y: 0, width: 1 / units, height: 1 / units },
+    Math.min(start.x, end.x),
+    Math.min(start.y, end.y),
+  );
+  return resizeBox(origin, width, height);
+}

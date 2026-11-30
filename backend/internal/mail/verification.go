@@ -88,3 +88,10 @@ func (s *Sender) sendText(email, subject, text string) error {
 func (s *Sender) SendCode(email, code string) error {
 	return s.sendText(email, "Your LocalSign signing code", "Your signing code is "+code+". It expires in 10 minutes.")
 }
+
+func (s *Sender) Notify(email, subject, text, path string) error {
+	if path != "" {
+		text += "\n\n" + s.origin + path
+	}
+	return s.sendText(email, subject, text)
+}

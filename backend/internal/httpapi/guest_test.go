@@ -15,13 +15,17 @@ import (
 )
 
 type guestClient struct {
-	d      *releaseDraft
-	cookie *http.Cookie
-	id     int64
+	account *http.Cookie
+	d       *releaseDraft
+	cookie  *http.Cookie
+	id      int64
 }
 
 func (g guestClient) request(method, path string, body []byte) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, "/api/signing/"+path, bytes.NewReader(body))
+	if g.account != nil {
+		r.AddCookie(g.account)
+	}
 	if g.cookie != nil {
 		r.AddCookie(g.cookie)
 	}
@@ -429,4 +433,67 @@ func TestGuestConcurrentAttemptsAndReplacement(t *testing.T) {
 		t.Fatal("replacement left old code active", e)
 	}
 	fresh.check("session/verify-code", map[string]string{"code": d.mail.codes[l[0].Email]}, 204)
+}
+
+func TestLinkedAnswerSubmission(t *testing.T) {
+	for _, tc := range []struct {
+		kind, value string
+		required    bool
+	}{
+		{"name", "Ravi Kumar", true}, {"email", "ravi@example.test", true},
+		{"text", "Emergency contact", true}, {"name", "", false},
+	} {
+		t.Run(fmt.Sprintf("%s_required_%v", tc.kind, tc.required), func(t *testing.T) {
+			d := releaseFixture(t)
+			d.layout(d.ravi.ID, d.asha.ID)
+			group := "b3c965f0-2393-45d1-8252-8f912ef61d7c"
+			fields := d.detail().Fields
+			for i := 1; i <= 3; i++ {
+				fields = append(fields, documents.Field{Type: tc.kind, Group: &group, Page: i, RecipientID: d.ravi.ID, Required: tc.required, Width: .25, Height: .06})
+			}
+			body, _ := json.Marshal(map[string]any{"fields": fields})
+			d.call("PUT", d.url+"/fields", string(body), d.cookie, 204)
+			links, err := d.store.Release(t.Context(), d.owner, d.id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := verified(d, links[0])
+			var doc signing.Document
+			if err = json.Unmarshal(g.request("GET", "document", nil).Body.Bytes(), &doc); err != nil {
+				t.Fatal(err)
+			}
+			var ids []int64
+			var sig int64
+			for _, f := range doc.Fields {
+				if f.Group != nil {
+					ids = append(ids, f.ID)
+				} else {
+					sig = f.ID
+				}
+			}
+			if len(ids) != 3 || sig == 0 {
+				t.Fatal("wrong guest layout")
+			}
+			submit := func(values []string, status int) {
+				answers := []map[string]any{{"id": sig, "text": "Ravi", "method": "typed"}}
+				for i, v := range values {
+					answers = append(answers, map[string]any{"id": ids[i], "text": v})
+				}
+				g.check("submit", map[string]any{"answers": answers}, status)
+			}
+			submit([]string{"Ravi", "Other", "Ravi"}, 422)
+			submit([]string{"Ravi", "Ravi"}, 422)
+			submit([]string{"Ravi\nK", "Ravi\nK", "Ravi\nK"}, 422)
+			var answered, events int
+			if err = d.pool.QueryRow(t.Context(), `SELECT count(submitted_at),(SELECT count(*) FROM document_events WHERE document_id=$1 AND event_type='signed') FROM document_fields WHERE document_id=$1`, d.id).Scan(&answered, &events); err != nil || answered != 0 || events != 0 {
+				t.Fatal("rejected submission changed state", err, answered, events)
+			}
+			if tc.required {
+				submit(nil, 422)
+				submit([]string{tc.value, tc.value, tc.value}, 200)
+			} else {
+				submit([]string{"", " "}, 200)
+			}
+		})
+	}
 }

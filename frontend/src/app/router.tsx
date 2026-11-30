@@ -5,6 +5,8 @@ import { VerificationPage, ResendPage } from "../features/auth/verification";
 import { takeToken } from "./verificationToken";
 
 export function currentPage() {
+  const received = /^\/received\/([1-9]\d*)\/([1-9]\d*)$/.exec(location.pathname);
+  if (received) return <Guest received={{ document: received[1], recipient: received[2] }} />;
   const preview = /^\/documents\/([1-9]\d*)(\/prepare|\/review)?$/.exec(location.pathname);
   if (preview) return <SenderPage documentId={preview[1]} prepare={preview[2] === "/prepare"} review={preview[2] === "/review"} />;
   switch (location.pathname) {
@@ -22,6 +24,6 @@ export function currentPage() {
     case "/resend-verification":
       return <ResendPage />;
     default:
-      return <main><h1>Page not found</h1><a href="/resend-verification">Request a verification link</a></main>;
+      return <main><h1>Page not found</h1><a className="document-action-link" href="/resend-verification">Request a verification link</a></main>;
   }
 }

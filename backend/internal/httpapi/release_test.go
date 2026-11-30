@@ -19,9 +19,10 @@ import (
 
 type testMailer struct {
 	sync.Mutex
-	attempts map[string]int
-	codes    map[string]string
-	fail     string
+	attempts        map[string]int
+	codes           map[string]string
+	fail            string
+	notificationErr error
 }
 
 func (m *testMailer) Send(string, string) error { return errors.New("unexpected verification email") }
@@ -101,7 +102,11 @@ func TestReleaseValidationAndFreeze(t *testing.T) {
 		t.Fatal("missing signer not identified")
 	}
 	d.layout(d.ravi.ID, d.asha.ID)
-	d.call("PATCH", d.url, `{"expires_at":"2000-01-01T00:00:00Z"}`, d.cookie, 204)
+	d.call("PATCH", d.url, `{"expires_at":"2000-01-01T00:00:00Z"}`, d.cookie, 400)
+	// A valid saved deadline can pass between saving the draft and sending it.
+	if _, err := d.pool.Exec(t.Context(), "UPDATE documents SET expires_at=now()-interval '1 day' WHERE id=$1", d.id); err != nil {
+		t.Fatal(err)
+	}
 	d.call("POST", d.url+"/send", "", d.cookie, 422)
 	for _, c := range []*http.Cookie{nil, other} {
 		status := 401
@@ -303,3 +308,5 @@ func (m *testMailer) SendCode(email, code string) error {
 	m.codes[email] = code
 	return nil
 }
+
+func (m *testMailer) Notify(email, subject, text, path string) error { return m.notificationErr }

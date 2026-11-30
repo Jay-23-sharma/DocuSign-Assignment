@@ -22,7 +22,33 @@ docker compose ps
 
 On first setup, copy `.env.example` to a private `.env` and fill in the configuration. Reuse the existing `.env` on subsequent starts. Set `DATABASE_URL` to the project's PostgreSQL connection (host setup here: `127.0.0.1:5433`, database `signing_app`). Generate the stable `SENDER_COOKIE_KEY` once with `openssl rand -base64 32`. The local mail settings are `SMTP_ADDR=127.0.0.1:1025` and `FRONTEND_BASE_URL=http://127.0.0.1:5173`.
 
-The existing database already has the four migrations. **For a fresh empty database only**, from the project root, apply their forward sections in one transaction:
+To upgrade an existing database with migrations 001–004, first check the database and column in the local Compose service:
+
+```sh
+docker compose exec -T db psql -X -U signing_app -d signing_app -c "SELECT current_database(), current_schema(), EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'document_fields' AND column_name = 'value_group_id') AS already_applied"
+```
+
+If the target is `signing_app | public` and `already_applied` is false, apply migration 005 once before starting the new API:
+
+```sh
+sed '/^-- +goose Down/,$d' backend/migrations/005_field_value_groups.sql | docker compose exec -T db psql -X -1 -v ON_ERROR_STOP=1 -U signing_app -d signing_app -f -
+```
+
+For a database with migrations 001–005, verify the target is `signing_app | public` and that `source_document_id` is absent. Then apply migration 006 once:
+
+```sh
+docker compose exec -T db psql -X -U signing_app -d signing_app -c "SELECT current_database(), current_schema(), EXISTS (SELECT FROM information_schema.columns WHERE table_schema='public' AND table_name='documents' AND column_name='source_document_id') AS already_applied"
+sed '/^-- +goose Down/,$d' backend/migrations/006_document_reuse.sql | docker compose exec -T db psql -X -1 -v ON_ERROR_STOP=1 -U signing_app -d signing_app -f -
+```
+
+For a database with migrations 001–006, check the target and apply 007 only if the query returns an empty third column.
+
+```sh
+docker compose exec -T db psql -XAt -U signing_app -d signing_app -c "SELECT current_database(),current_schema(),to_regclass('public.clause_issues')"
+sed '/^-- +goose Down/,$d' backend/migrations/007_clause_revisions.sql | docker compose exec -T db psql -X -1 -v ON_ERROR_STOP=1 -U signing_app -d signing_app -f -
+```
+
+For a fresh empty database, apply all forward sections in one transaction from the project root.
 
 ```sh
 for migration in backend/migrations/00*.sql; do
@@ -83,3 +109,24 @@ go test -count=1 ./...
 ```
 
 From `frontend/` run `npm test` and `npm run build`.
+
+## Fill repeated fields once
+
+1. Maya uploads the six-page lease, opens **Prepare**, adds Ravi and Asha, and places a required signature for each person. She places Ravi’s **name** on page 1, selects that box, and clicks **Place linked copy**. On page 3, she clicks the desired position. She repeats this for page 6 and clicks **Save layout**.
+2. A selected linked box lists its pages. Moving or resizing affects that box. **Required** applies to every member. **Unlink this box** keeps its placement and makes its answer independent. Place Asha’s name and Ravi’s emergency contact normally for separate answers. Maya uses **Review and send** to release the lease.
+3. In his emailed invitation Ravi chooses **Open document**, verifies his email code, and enters his name once. **Assigned field** lets him visit each placement and correct the shared answer. The progress count treats the linked placements as one required answer. Ravi enters the emergency contact, signs, and chooses **Finish and sign**.
+4. After Asha signs, Maya downloads the completed PDF from the document screen. The accepted name appears at all three linked positions.
+
+## Use original again
+
+Open an owned request with an uploaded PDF and choose **Use original again**. Review the new title. **Start with blank fields** starts an empty recipient list and layout. **Copy field layout** lets you enter a new name and email or choose **Skip** for each source recipient. Confirm with **Create new draft**. The editor shows the new request number and its source number. Add or adjust fields, then use **Review and send** when ready. Each request uses its own unsigned original, invitations, answers, history, and final file.
+
+## Clarify a clause or send a revision
+
+1. Send a two-page lease to Ravi and Asha. Use separate browser profiles for each recipient and the sender. Have Asha sign first.
+2. In Ravi’s verified invitation, choose **Ask about a clause**. Go to page 2, drag across the clause or tap a spot, enter a question, and choose **Send question**. Outstanding signers are paused and the deadline continues.
+3. In Mailpit, open Maya’s question notification and follow the link in Maya’s browser. The document opens on the marked page. Choose **Reply to question**. Ravi can reopen his invitation or choose **Refresh discussion**.
+4. To clarify v1, Ravi selects **Resolved — continue signing** and signs. With every question resolved and no draft replacement pending, the original request can complete.
+5. To try replacement, repeat steps 1–3 on a fresh request. Ravi chooses **I still need a change**. Maya opens the question, chooses **Create revised draft**, attaches the corrected PDF, enters the change summary, and chooses whether to copy field placements. The draft uses the original recipient list. Review every placement and move any boxes assigned to missing pages.
+6. Maya opens **Review and send**, sets a new deadline, chooses **Send revised version**, and confirms. Both recipients open their new invitations. The dashboard shows separate versions. The earlier document retains its history, discussion, and accepted signatures.
+7. To abandon an unsent revision, choose **Discard revised draft** in its editor. Maya can continue the earlier discussion while its request is open. A discarded revision is retained as a voided, unsent record.
