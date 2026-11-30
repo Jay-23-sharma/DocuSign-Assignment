@@ -1,7 +1,7 @@
 import { useRef, type PointerEvent } from "react";
 import {
   boxStyle,
-  moveBox,
+  moveBox, nudgeBox,
   pagePoint,
   resizeBox,
   type Rect,
@@ -45,6 +45,7 @@ export function FieldOverlay({
     if (disabled || e.button !== 0 || !e.isPrimary) return;
     e.stopPropagation();
     e.preventDefault();
+    e.currentTarget.focus({preventScroll:true});
     select(box.key);
     drag.current = {
       box,
@@ -91,12 +92,17 @@ export function FieldOverlay({
           style={boxStyle(box)}
           tabIndex={0}
           role="button"
+          aria-describedby="field-keyboard-help"
+          aria-pressed={selected===box.key}
           title={
             recipients.find((p) => p.id === box.recipient_id)?.name +
             " · " +
             box.field_type
           }
           onKeyDown={(e) => {
+            if(disabled || e.target!==e.currentTarget || e.ctrlKey || e.metaKey || e.altKey)return;
+            const moved=nudgeBox(box,e.key);
+            if(moved){e.preventDefault();change(box.key,moved);return}
             if (e.key === "Enter" || e.key === " ") {
               e.preventDefault();
               select(box.key);
@@ -113,7 +119,7 @@ export function FieldOverlay({
             {recipients.find((p) => p.id === box.recipient_id)?.name} ·{" "}
             {box.field_type}
           </span>
-          <span className="resize-handle" title="Resize field" />
+          {selected===box.key && <span className="resize-handle" title="Resize field" />}
         </div>
       ))}
     </div>

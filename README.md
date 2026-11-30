@@ -2,6 +2,10 @@
 
 LocalSign lets a sender upload and prepare a PDF and collect signatures from multiple recipients in any order. The sender dashboard shows signing progress. Open a document to see its timeline, its original, and its completed PDF when available.
 
+![Ravi flags point 3 of the lease, Maya reviews the highlight and sends version 2, and version 1 retains Asha’s signing history.](docs/clause-revision-demo.gif)
+
+Ravi questions the deposit on page 2. Maya sends a corrected lease for fresh signatures. Asha’s earlier signature stays in the history of version 1.
+
 ## Start the local app
 
 Use Docker Compose, Go with the toolchain specified in `backend/go.mod`, Node.js and npm. The local frontend was tested with Node 24. On Ubuntu the renderer and PDF test tools can be installed with:

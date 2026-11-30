@@ -337,3 +337,31 @@ ol[aria-label="Assigned fields"] > li + li { margin-block-start: .5rem; }
 .sender-questions form textarea { width: 100%; min-height: 5rem; resize: vertical; }
 .sender-questions form .copy-placement-choice { display: flex; align-items: center; }
 .question-actions { margin-top: .875rem; }
+
+.search-feedback { min-height:1.4em; margin-top:.5rem; color:var(--muted); font-size:.9rem; }
+.document-list .document-table { margin-top:.35rem; }
+.progress-line { display:block; margin-top:.4rem; color:var(--muted); }
+.document-table td { overflow-wrap:anywhere; }
+.row-actions { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; }
+.row-actions button, .preview a.secondary-action { background:var(--control); color:var(--text); border-color:var(--line); }
+.row-actions a.row-primary, .question-choices button.review-question {
+  padding:.5rem .85rem; border-radius:.7rem; background:var(--primary); color:var(--primary-ink); text-decoration:none; font-weight:650;
+}
+.mobile-meta { display:none; }
+.status-pill[data-status="signed"] { background:var(--upload); color:var(--link); }
+.resize-handle { width:min(44px,45%); height:min(44px,100%); background:transparent; }
+.resize-handle::after { content:""; position:absolute; bottom:0; right:0; width:10px; height:10px; background:#6843ad; pointer-events:none; }
+.field-box:focus-visible { outline:3px solid #34146f; outline-offset:1px; }
+@media(max-width:48rem){
+  .document-table .wide-detail {display:none}
+  .document-table .mobile-meta {display:block}
+  .document-table table,.document-table tbody,.document-table tr,.document-table td {display:block}
+  .document-table thead {position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden}
+  .document-table tr {padding:.85rem 1rem;border-bottom:1px solid var(--line)}
+  .document-table td {border:0;padding:.3rem 0}
+  .document-table .wide-detail {display:none}
+  .document-table td:first-child {font-size:1.05rem}
+}
+.prepare a.secondary-action { background:var(--control); color:var(--text); border-color:var(--line); }
+.prepare button.editor-primary { background:var(--primary); color:var(--primary-ink); }
+.prepare button.editor-primary:hover { background:var(--primary-hover); }

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 
+import { statusLabel } from "./documentDisplay";
 import { ReuseOriginal } from "./ReuseOriginal";
 import { SenderQuestions } from "../clauses/SenderQuestions";
 import { Highlight,type Issue } from "../clauses/Clause";
@@ -105,7 +106,7 @@ export function Preview({
     return <Prepare id={id} doc={doc} onDirty={onDirty} />;
   return (
     <section className="preview">
-      <a className="document-action-link" href="/">
+      <a className="document-action-link secondary-action" href="/">
         Back to documents
       </a>
       {error ? (
@@ -116,15 +117,22 @@ export function Preview({
         <>
           <h2>{doc.title}</h2>
           <p>Version {doc.version}{doc.change_summary && " · "+doc.change_summary}</p>
-          {doc.revision_of && <a className="document-action-link" href={"/documents/"+doc.revision_of}>Earlier version · {doc.parent_status}</a>}
-          {doc.replacement && <a className="document-action-link" href={"/documents/"+doc.replacement}>Open version {doc.version+1}</a>}
+          {doc.revision_of && <a className="document-action-link secondary-action" href={"/documents/"+doc.revision_of}>Earlier version · {doc.parent_status}</a>}
+          {doc.replacement && <a className="document-action-link secondary-action" href={"/documents/"+doc.replacement}>Open version {doc.version+1}</a>}
           <p>
             Status:{" "}
-            <strong>{doc.status[0].toUpperCase() + doc.status.slice(1)}</strong>
+            <strong className="status-pill" data-status={doc.status}>{statusLabel(doc.status)}</strong>
           </p>
+          {doc.status==="signed" && <button disabled={pending} onClick={()=>void complete()}>{pending?"Generating…":completionError?"Retry PDF generation":"Generate completed PDF"}</button>}
           {(doc.original || ["sent","viewed"].includes(doc.status)) && <div className="layout-actions">
-            {editable && <a className="document-action-link" href={"/documents/" + id + "/prepare"}>Prepare</a>}
-            {doc.original && !reusing && <button onClick={() => setReusing(true)}>Use original again</button>}
+            {completed && <a className="document-action-link"
+                  href={"/api/documents/" + id + "/files/completed?download=1"}
+                  download
+                >
+                  Download completed PDF
+                </a>}
+            {editable && <a className="document-action-link" href={"/documents/" + id + "/prepare"}>Continue preparing</a>}
+            {doc.original && !reusing && <button className="secondary-action" onClick={() => setReusing(true)}>Use original again</button>}
             {["sent","viewed"].includes(doc.status) && !confirmVoid && <button className="secondary-action" onClick={() => setConfirmVoid(true)}>Void request</button>}
           </div>}
           {reusing && <ReuseOriginal id={id} doc={doc} close={() => setReusing(false)} />}
@@ -152,25 +160,11 @@ export function Preview({
           {doc.status !== "draft" && (
             <DeliveryResults id={id} doc={doc} onRefresh={setDoc} />
           )}
-          {doc.status === "signed" && (
-            <section>
-              <p>All recipients have signed. The completed PDF is pending.</p>
-              <button disabled={pending} onClick={() => void complete()}>
-                {pending ? "Generating…" : "Generate completed PDF"}
-              </button>
-            </section>
-          )}
           {completed && (
             <section>
               <h3>Completed PDF</h3>
               <div className="pdf-actions">
-                <a
-                  href={"/api/documents/" + id + "/files/completed?download=1"}
-                  download
-                >
-                  Download completed PDF
-                </a>
-                <button onClick={() => setShowOriginal((v) => !v)}>
+                <button className="secondary-action" onClick={() => setShowOriginal((v) => !v)}>
                   {showOriginal
                     ? "Preview completed PDF"
                     : "Preview original PDF"}

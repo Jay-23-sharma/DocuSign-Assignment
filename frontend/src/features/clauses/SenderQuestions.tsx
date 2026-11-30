@@ -97,6 +97,7 @@ export function SenderQuestions({
           {data.issues.map((i) => (
             <button
               key={i.id}
+              className={open && !issue && ["open","change_requested"].includes(i.status)?"review-question":undefined}
               aria-pressed={selected === i.id}
               onClick={() => {
                 select(i.id);
@@ -105,7 +106,7 @@ export function SenderQuestions({
                 inspect(i);
               }}
             >
-              {i.label || "Question from " + i.name} · {i.label && i.name + " · "}Page {i.page}
+              Review {i.name}’s question · {i.label && i.label+" · "}Page {i.page}
             </button>
           ))}
           </div>

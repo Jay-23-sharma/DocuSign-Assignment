@@ -147,3 +147,34 @@ func TestReceivedDocumentSigning(t *testing.T) {
 	guest.check("submit", guest.answer("Ravi"), 200)
 	open(route, c, 403)
 }
+
+func TestDashboardQuestionActionIsOwnerOnly(t *testing.T) {
+	d := releaseFixture(t)
+	user, received := d.sender()
+	if _, err := d.pool.Exec(t.Context(), "UPDATE recipients SET email=(SELECT email FROM users WHERE id=$1) WHERE id=$2", user, d.asha.ID); err != nil {
+		t.Fatal(err)
+	}
+	d.layout(d.ravi.ID, d.asha.ID)
+	links, err := d.store.Release(t.Context(), d.owner, d.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verified(d, links[0]).check("issues", question(1), 204)
+	for _, tc := range []struct {
+		cookie *http.Cookie
+		folder string
+		owner  bool
+	}{{d.cookie, "sent", true}, {received, "received", false}} {
+		var rows []documents.ListedDocument
+		if err := json.Unmarshal(d.call("GET", "/api/documents?view="+tc.folder, "", tc.cookie, 200), &rows); err != nil || len(rows) != 1 {
+			t.Fatal("expected one request", err)
+		}
+		doc := rows[0]
+		if !doc.Paused || !doc.HasOriginal || (doc.Question != nil) != tc.owner {
+			t.Fatal("incorrect pause or review action", doc)
+		}
+		if tc.owner && (doc.Question.Name != "Ravi" || doc.Question.ID <= 0) {
+			t.Fatal("wrong question target", doc.Question)
+		}
+	}
+}

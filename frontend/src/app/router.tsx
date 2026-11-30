@@ -24,6 +24,6 @@ export function currentPage() {
     case "/resend-verification":
       return <ResendPage />;
     default:
-      return <main><h1>Page not found</h1><a className="document-action-link" href="/resend-verification">Request a verification link</a></main>;
+      return <main><h1>Page not found</h1><a className="document-action-link" href="/">Back to dashboard</a><p>If you came here to sign, open the latest invitation from your sender.</p></main>;
   }
 }

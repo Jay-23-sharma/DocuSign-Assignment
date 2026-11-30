@@ -45,7 +45,14 @@ type RecipientProgress struct {
 	Status string `json:"status"`
 }
 
+type ReviewQuestion struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
 type ListedDocument struct {
+	Question    *ReviewQuestion     `json:"question,omitempty"`
+	HasOriginal bool                `json:"has_original"`
+	Paused      bool                `json:"paused"`
 	Version     int                 `json:"version"`
 	AddressedTo []RecipientProgress `json:"addressed_to,omitempty"`
 	Recipients  []RecipientProgress `json:"recipients,omitempty"`
@@ -55,7 +62,12 @@ type ListedDocument struct {
 }
 
 func (s Store) List(ctx context.Context, userID int64, email, view, query, status string) ([]ListedDocument, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT d.version_no,d.id,d.title,d.status,d.created_at,counts.signed,counts.total,d.owner_id=$1,u.name,counts.progress,counts.addressed
+	rows, err := s.Pool.Query(ctx, `SELECT d.version_no,d.id,d.title,d.status,d.created_at,counts.signed,counts.total,d.owner_id=$1,u.name,counts.progress,counts.addressed,
+ EXISTS(SELECT FROM document_files WHERE document_id=d.id AND kind='original'),
+ d.status IN ('sent','viewed') AND (EXISTS(SELECT FROM clause_issues WHERE document_id=d.id AND status IN ('open','answered','change_requested')) OR EXISTS(SELECT FROM documents WHERE revision_of=d.id AND status='draft')),
+ CASE WHEN d.owner_id=$1 AND d.status IN ('sent','viewed') THEN (
+ SELECT json_build_object('id',i.id,'name',r.name) FROM clause_issues i JOIN recipients r ON r.id=i.recipient_id
+ WHERE i.document_id=d.id AND i.status IN ('open','change_requested') ORDER BY i.id LIMIT 1) END
  FROM documents d JOIN users u ON u.id=d.owner_id
  CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE r.status='signed') AS signed,count(*) AS total,
  json_agg(json_build_object('id',r.id,'name',r.name,'status',r.status) ORDER BY r.id)
@@ -71,7 +83,7 @@ func (s Store) List(ctx context.Context, userID int64, email, view, query, statu
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (ListedDocument, error) {
 		var d ListedDocument
-		err := row.Scan(&d.Version, &d.ID, &d.Title, &d.Status, &d.CreatedAt, &d.SignedCount, &d.RecipientCount, &d.Owned, &d.Sender, &d.Recipients, &d.AddressedTo)
+		err := row.Scan(&d.Version, &d.ID, &d.Title, &d.Status, &d.CreatedAt, &d.SignedCount, &d.RecipientCount, &d.Owned, &d.Sender, &d.Recipients, &d.AddressedTo, &d.HasOriginal, &d.Paused, &d.Question)
 		return d, err
 	})
 }

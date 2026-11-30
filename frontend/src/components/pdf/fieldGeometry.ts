@@ -55,3 +55,14 @@ export function clauseRect(
   );
   return resizeBox(origin, width, height);
 }
+
+export function nudgeBox(box:Rect,key:string) {
+  const step=.001;
+  switch(key){
+    case "ArrowLeft":return moveBox(box,box.x-step,box.y);
+    case "ArrowRight":return moveBox(box,box.x+step,box.y);
+    case "ArrowUp":return moveBox(box,box.x,box.y-step);
+    case "ArrowDown":return moveBox(box,box.x,box.y+step);
+    default:return null;
+  }
+}

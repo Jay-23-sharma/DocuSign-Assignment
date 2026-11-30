@@ -113,8 +113,9 @@ export function Prepare({
 
   return (
     <section className="prepare">
-      <a className="document-action-link" href={"/documents/" + id}>Close editor</a>
+      <a className="document-action-link secondary-action" href={"/documents/" + id}>Close editor</a>
       <h2>Prepare {doc.title}</h2>
+      <p id="field-keyboard-help">Tab to a field and use the arrow keys to move it. Drag its lower-right corner to resize. Choose Save layout to keep your changes.</p>
       {doc.revision_of && <section><p>Version {doc.version} · {doc.change_summary}. Earlier version status · {doc.parent_status}.</p>
         <button disabled={busy} onClick={async()=>{if(!confirm("Discard this unsent revision? The original discussion will be preserved."))return;
           setBusy(true);try{const r=await fetch(base+"/revision/discard",{method:"POST"});if(!r.ok)throw new Error((await r.json()).error);
@@ -125,10 +126,10 @@ export function Prepare({
       </section>}
       {doc.source_document_id && <p>Draft request #{id} · Original from request #{doc.source_document_id}</p>}
       <div className="layout-actions">
-        <button disabled={busy} onClick={saveLayout}>
+        <button className={dirty ? "editor-primary" : undefined} disabled={busy} onClick={saveLayout}>
           Save layout
         </button>
-        <button disabled={busy} onClick={async () => {
+        <button className={dirty ? undefined : "editor-primary"} disabled={busy} onClick={async () => {
           if (!dirty || await saveLayout()) setOpenReview(true);
         }}>Review and send</button>
         <span role="status">

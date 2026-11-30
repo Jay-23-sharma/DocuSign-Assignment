@@ -4,7 +4,7 @@ import { getSender, post } from "../../lib/api";
 import { Dashboard } from "../documents/Dashboard";
 import { Preview } from "../documents/Preview";
 
-type Identity = { state: "loading" | "signed-out" | "error" } | { state: "ready"; name: string };
+type Identity = { state: "loading" | "signed-out" | "error" } | { state: "ready"; id:number; name: string };
 
 export function SenderPage({ documentId, prepare, review }: { documentId?: string; prepare?: boolean; review?: boolean }) {
   const [identity, setIdentity] = useState<Identity>({ state: "loading" });
@@ -42,7 +42,7 @@ export function SenderPage({ documentId, prepare, review }: { documentId?: strin
         } else if (response.status === 200) {
           const sender = await response.json();
           if (typeof sender?.name !== "string") throw new Error("Invalid sender response");
-          result = { state: "ready", name: sender.name };
+          result = { state: "ready", id:sender.id, name: sender.name };
         } else {
           result = { state: "error" };
         }
@@ -83,7 +83,7 @@ export function SenderPage({ documentId, prepare, review }: { documentId?: strin
     </button>
   </>;
   if (identity.state === "ready" && !documentId) {
-    return <Dashboard name={identity.name} logoutControl={logoutControl} />;
+    return <Dashboard key={identity.id} name={identity.name} logoutControl={logoutControl} />;
   }
 
   return <main className={identity.state === "ready" ? "workspace" : undefined}>
